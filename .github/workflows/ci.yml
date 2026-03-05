@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    name: Validate Package - Unity ${{ matrix.unity-version }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        unity-version:
+          - 2021.3.45f1
+          - 2022.3.56f1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create Unity project skeleton
+        run: |
+          mkdir -p _project/Assets
+          mkdir -p _project/ProjectSettings
+          mkdir -p _project/Packages
+
+          # ProjectVersion.txt — Unity requires this to open the project
+          echo "m_EditorVersion: ${{ matrix.unity-version }}" > _project/ProjectSettings/ProjectVersion.txt
+
+          # Copy the package into the Packages folder
+          mkdir -p _project/Packages/com.game-ci.editor-tools
+          rsync -a --exclude='_project' --exclude='.git' --exclude='.github' . _project/Packages/com.game-ci.editor-tools/
+
+          # Manifest referencing the local package
+          echo '{ "dependencies": { "com.game-ci.editor-tools": "file:com.game-ci.editor-tools" } }' > _project/Packages/manifest.json
+
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: _project
+          unityVersion: ${{ matrix.unity-version }}
+          targetPlatform: StandaloneLinux64
+          allowDirtyBuild: true
