@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/game-ci/unity-builder-editor-tools.git"
+    "url": "https://github.com/game-ci/game-ci-editor-tools.git"
   },
   "license": "MIT",
   "keywords": [

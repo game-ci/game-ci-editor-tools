@@ -16,13 +16,13 @@ Unity Editor GUI for [Game CI](https://game.ci) Orchestrator -- manage builds, c
 In Unity Package Manager, add package from git URL:
 
 ```
-https://github.com/game-ci/unity-builder-editor-tools.git
+https://github.com/game-ci/game-ci-editor-tools.git
 ```
 
 ### As Git Submodule
 
 ```bash
-git submodule add https://github.com/game-ci/unity-builder-editor-tools.git Assets/_Engine/Submodules/GameCIEditorTools
+git submodule add https://github.com/game-ci/game-ci-editor-tools.git Assets/_Engine/Submodules/GameCIEditorTools
 ```
 
 ## Requirements
