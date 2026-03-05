@@ -28,6 +28,7 @@ namespace GameCI.EditorTools.HotRunner
         {
             ("named-pipe", "Named Pipe", null, null),
             ("file-based", "File-Based", null, null),
+            ("http", "HTTP", null, null),
             ("websocket", "WebSocket", "GAMECI_WEBSOCKETS", "System.Net.WebSockets"),
             ("signalr", "SignalR", "GAMECI_SIGNALR", "Microsoft.AspNetCore.SignalR.Client NuGet package"),
         };
@@ -230,6 +231,7 @@ namespace GameCI.EditorTools.HotRunner
                 "Transport Options:\n" +
                 "- Named Pipe: Local orchestrator on the same machine (lowest latency, always available)\n" +
                 "- File-Based: Shared directory polling (always available, works across containers)\n" +
+                "- HTTP: REST API server, curl-friendly (always available, no dependencies)\n" +
                 "- WebSocket: Remote orchestrators over network (requires GAMECI_WEBSOCKETS)\n" +
                 "- SignalR: Hub-based coordination (requires GAMECI_SIGNALR + NuGet package)\n\n" +
                 "Register custom transports via TransportFactory.Register<T>(\"name\").\n\n" +
@@ -310,6 +312,21 @@ namespace GameCI.EditorTools.HotRunner
                         MessageType.Info);
                 }
 
+                EditorGUILayout.Space(4);
+            }
+            else if (string.Equals(settings.Transport, "http", StringComparison.OrdinalIgnoreCase))
+            {
+                EditorGUILayout.Space(4);
+                EditorGUILayout.HelpBox(
+                    $"HTTP REST API will be available at:\n" +
+                    $"http://{settings.Host}:{settings.Port}/\n\n" +
+                    "Endpoints:\n" +
+                    "  POST /job         - Submit a build/test job\n" +
+                    "  GET  /status      - Get runner status\n" +
+                    "  GET  /result/{id} - Poll for job result\n" +
+                    "  GET  /health      - Health check\n" +
+                    "  POST /shutdown    - Request shutdown",
+                    MessageType.Info);
                 EditorGUILayout.Space(4);
             }
             else if (string.Equals(settings.Transport, "signalr", StringComparison.OrdinalIgnoreCase))

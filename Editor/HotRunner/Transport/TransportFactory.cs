@@ -84,9 +84,10 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         private static string GetDefaultTransport()
         {
-            // Prefer in order: named-pipe (local, fast), file-based (always works), websocket, signalr
+            // Prefer in order: named-pipe (local, fast), file-based (always works), http (simple remote), websocket, signalr
             if (_registry.ContainsKey("named-pipe")) return "named-pipe";
             if (_registry.ContainsKey("file-based")) return "file-based";
+            if (_registry.ContainsKey("http")) return "http";
             if (_registry.ContainsKey("websocket")) return "websocket";
             if (_registry.ContainsKey("signalr")) return "signalr";
 
@@ -100,6 +101,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
             // Always available
             Register("named-pipe", typeof(NamedPipeTransport));
             Register("file-based", typeof(FileBasedTransport));
+            Register("http", typeof(HttpTransport));
 
             // Conditionally available
 #if GAMECI_WEBSOCKETS

@@ -9,7 +9,7 @@ namespace GameCI.EditorTools.HotRunner.Models
     public class HotRunnerConfig
     {
         public bool enabled;
-        public string transport = "named-pipe"; // named-pipe, file-based, websocket, signalr
+        public string transport = "named-pipe"; // named-pipe, file-based, http, websocket, signalr
         public string host = "localhost";
         public int port = 9090;
         public int healthCheckIntervalSeconds = 30;

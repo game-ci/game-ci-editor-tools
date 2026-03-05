@@ -43,6 +43,7 @@ The Hot Runner Worker turns any Unity Editor instance into a persistent build an
 |-----------|----------|------------------|--------------|
 | **Named Pipe** | Local orchestrator on the same machine, lowest latency | `\\.\pipe\gameci-hotrunner-9090` | Always available |
 | **File-Based** | Shared directory, containers, cross-platform | `%TEMP%/gameci-hotrunner/9090/` | Always available |
+| **HTTP** | Simple remote access, curl-friendly, browser tools | `http://localhost:9090/` | Always available |
 | **WebSocket** | Remote orchestrators, CI servers, multiple clients | `ws://0.0.0.0:9090/` | Requires `GAMECI_WEBSOCKETS` |
 | **SignalR** | Central hub/coordinator, auto-reconnect, runner registration | `http://hub:9090/hot-runner` | Requires `GAMECI_SIGNALR` |
 
@@ -99,16 +100,16 @@ The custom transport will then appear in the Hot Runner Settings dropdown and ca
 
 ### Transport Comparison
 
-| Feature | Named Pipe | File-Based | WebSocket | SignalR |
-|---------|-----------|------------|-----------|--------|
-| Latency | Lowest | Low-Medium | Low | Low |
-| Network support | Local only | Shared directory | Remote | Remote |
-| Multi-client | No | No | Yes | Yes (via hub) |
-| Auto-reconnect | N/A | N/A | No | Yes |
-| Runner registration | No | No | No | Yes |
-| Dependencies | None | None | `GAMECI_WEBSOCKETS` | `GAMECI_SIGNALR` + NuGet |
-| Container-friendly | No | Yes | Yes | Yes |
-| Always available | Yes | Yes | No | No |
+| Feature | Named Pipe | File-Based | HTTP | WebSocket | SignalR |
+|---------|-----------|------------|------|-----------|--------|
+| Latency | Lowest | Low-Medium | Low | Low | Low |
+| Network support | Local only | Shared directory | Remote | Remote | Remote |
+| Multi-client | No | No | Yes | Yes | Yes (via hub) |
+| Auto-reconnect | N/A | N/A | N/A | No | Yes |
+| Runner registration | No | No | No | No | Yes |
+| Dependencies | None | None | None | `GAMECI_WEBSOCKETS` | `GAMECI_SIGNALR` + NuGet |
+| Container-friendly | No | Yes | Yes | Yes | Yes |
+| Always available | Yes | Yes | Yes | No | No |
 
 ### Configuration
 
@@ -145,6 +146,29 @@ The file-based transport uses a simple file exchange protocol:
 - Worker writes `result-{jobId}.json` back to the watch directory
 - Worker writes `status/status.json` periodically
 - Orchestrator writes `shutdown.signal` to request shutdown
+
+#### HTTP Protocol
+
+The HTTP transport exposes a REST API. All responses are `application/json` with CORS headers enabled.
+
+```bash
+# Check health
+curl http://localhost:9090/health
+
+# Submit a job
+curl -X POST http://localhost:9090/job \
+  -H "Content-Type: application/json" \
+  -d '{"jobId":"test-1","buildTarget":"StandaloneWindows64","buildPath":"Builds/Win64"}'
+
+# Poll for result
+curl http://localhost:9090/result/test-1
+
+# Get runner status
+curl http://localhost:9090/status
+
+# Request shutdown
+curl -X POST http://localhost:9090/shutdown
+```
 
 ### Job Types
 
