@@ -1,0 +1,23 @@
+{
+  "name": "com.game-ci.editor-tools",
+  "version": "0.1.0",
+  "displayName": "Game CI Editor Tools",
+  "description": "Unity Editor GUI for Game CI Orchestrator — manage builds, configure workflows, and trigger jobs from the editor.",
+  "unity": "2021.3",
+  "author": {
+    "name": "Game CI",
+    "url": "https://game.ci"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/game-ci/unity-builder-editor-tools.git"
+  },
+  "license": "MIT",
+  "keywords": [
+    "ci",
+    "cd",
+    "build",
+    "orchestrator",
+    "game-ci"
+  ]
+}
