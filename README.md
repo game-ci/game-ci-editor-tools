@@ -58,6 +58,18 @@ Some transports require optional dependencies and are gated behind scripting def
 
 Transports guarded by symbols are automatically registered with `TransportFactory` when the symbol is defined. No additional code is needed.
 
+### Installing SignalR Client for Unity
+
+To use the SignalR transport, install the Microsoft SignalR client:
+
+1. Download `Microsoft.AspNetCore.SignalR.Client` from [NuGet](https://www.nuget.org/packages/Microsoft.AspNetCore.SignalR.Client)
+2. Extract the `.nupkg` (rename to `.zip`) and copy the `netstandard2.1` DLLs to `Assets/Plugins/SignalR/`
+3. Also copy dependencies: `Microsoft.Extensions.Logging.Abstractions`, `System.Threading.Channels`
+4. Add `GAMECI_SIGNALR` to **Player Settings > Scripting Define Symbols**
+5. Alternatively, use [NuGetForUnity](https://github.com/GlitchEnzo/NuGetForUnity) to install `Microsoft.AspNetCore.SignalR.Client` directly
+
+> **Note:** SignalR transport is optional. Named Pipe, File-based, and HTTP transports work without any additional packages.
+
 ### Custom Transports
 
 You can implement and register your own transports without modifying the package:
