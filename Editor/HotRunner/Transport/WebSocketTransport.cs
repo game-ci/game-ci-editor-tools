@@ -1,3 +1,4 @@
+#if GAMECI_WEBSOCKETS
 using System;
 using System.Collections.Concurrent;
 using System.Net;
@@ -305,3 +306,4 @@ namespace GameCI.EditorTools.HotRunner.Transport
         }
     }
 }
+#endif

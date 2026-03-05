@@ -32,25 +32,92 @@ The Hot Runner Worker turns any Unity Editor instance into a persistent build an
 ### How It Works
 
 1. **Enable the worker** via `Window > Game CI > Hot Runner Settings`, or set `HotRunnerSettings.instance.Enabled = true` via script.
-2. The editor opens a transport listener (WebSocket or Named Pipe) and waits for job requests from a [unity-builder](https://github.com/game-ci/unity-builder) orchestrator.
+2. The editor opens a transport listener and waits for job requests from a [unity-builder](https://github.com/game-ci/unity-builder) orchestrator.
 3. When a job arrives, the worker executes it on the main thread (builds via `BuildPipeline` or a named static method, tests via `TestRunnerApi`), then sends the result back.
 4. Health status (memory usage, uptime, job count, Library hash) is reported periodically to connected clients.
 5. After a configurable number of jobs, the worker auto-recycles to prevent memory leaks.
 
 ### Transport Options
 
-| Transport | Use Case | Endpoint Example |
-|-----------|----------|------------------|
-| **WebSocket** | Remote orchestrators, CI servers, multiple clients | `ws://0.0.0.0:9090/` |
-| **Named Pipe** | Local orchestrator on the same machine, lowest latency | `\\.\pipe\gameci-hotrunner-9090` |
+| Transport | Use Case | Endpoint Example | Availability |
+|-----------|----------|------------------|--------------|
+| **Named Pipe** | Local orchestrator on the same machine, lowest latency | `\\.\pipe\gameci-hotrunner-9090` | Always available |
+| **File-Based** | Shared directory, containers, cross-platform | `%TEMP%/gameci-hotrunner/9090/` | Always available |
+| **WebSocket** | Remote orchestrators, CI servers, multiple clients | `ws://0.0.0.0:9090/` | Requires `GAMECI_WEBSOCKETS` |
+| **SignalR** | Central hub/coordinator, auto-reconnect, runner registration | `http://hub:9090/hot-runner` | Requires `GAMECI_SIGNALR` |
+
+### Scripting Define Symbols
+
+Some transports require optional dependencies and are gated behind scripting define symbols. Add these in Unity via **Edit > Project Settings > Player > Scripting Define Symbols**.
+
+| Symbol | Transport | Dependency |
+|--------|-----------|------------|
+| `GAMECI_WEBSOCKETS` | WebSocket | `System.Net.WebSockets` (not available in all Unity configs, e.g., WebGL, older .NET profiles) |
+| `GAMECI_SIGNALR` | SignalR | `Microsoft.AspNetCore.SignalR.Client` NuGet package |
+
+Transports guarded by symbols are automatically registered with `TransportFactory` when the symbol is defined. No additional code is needed.
+
+### Custom Transports
+
+You can implement and register your own transports without modifying the package:
+
+1. Implement `IHotRunnerTransport`:
+
+```csharp
+public class MyCustomTransport : IHotRunnerTransport
+{
+    public bool IsListening { get; private set; }
+    public event Action<HotRunnerJobRequest> OnJobReceived;
+    public event Action<string> OnStatusQueryReceived;
+    public event Action OnShutdownReceived;
+
+    public Task StartListeningAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        // Your connection logic here
+        IsListening = true;
+        return Task.CompletedTask;
+    }
+
+    public void StopListening() { IsListening = false; }
+    public Task SendStatusAsync(HotRunnerStatus status) => Task.CompletedTask;
+    public Task SendJobResultAsync(HotRunnerJobResult result) => Task.CompletedTask;
+    public void Dispose() { StopListening(); }
+}
+```
+
+2. Register it with the factory (e.g., in an `[InitializeOnLoadMethod]`):
+
+```csharp
+[InitializeOnLoadMethod]
+static void RegisterCustomTransport()
+{
+    TransportFactory.Register<MyCustomTransport>("my-transport");
+}
+```
+
+The custom transport will then appear in the Hot Runner Settings dropdown and can be selected by name.
+
+### Transport Comparison
+
+| Feature | Named Pipe | File-Based | WebSocket | SignalR |
+|---------|-----------|------------|-----------|--------|
+| Latency | Lowest | Low-Medium | Low | Low |
+| Network support | Local only | Shared directory | Remote | Remote |
+| Multi-client | No | No | Yes | Yes (via hub) |
+| Auto-reconnect | N/A | N/A | No | Yes |
+| Runner registration | No | No | No | Yes |
+| Dependencies | None | None | `GAMECI_WEBSOCKETS` | `GAMECI_SIGNALR` + NuGet |
+| Container-friendly | No | Yes | Yes | Yes |
+| Always available | Yes | Yes | No | No |
 
 ### Configuration
 
 Open `Window > Game CI > Hot Runner Settings`:
 
 - **Enabled** -- Master toggle for the worker
-- **Transport** -- WebSocket or Named Pipe
+- **Transport** -- Select from available transports (unavailable ones shown with help text)
 - **Host / Port** -- Network binding (`0.0.0.0` listens on all interfaces)
+- **Watch Directory** -- (File-Based only) Custom directory path for job file exchange
 - **Health Check Interval** -- How often to broadcast status (seconds)
 - **Max Idle Time** -- Auto-shutdown after inactivity (seconds, 0 = disabled)
 - **Max Jobs Before Recycle** -- Restart after N jobs to reclaim memory (0 = disabled)
@@ -69,6 +136,16 @@ The worker implements the Hot Runner Protocol defined in [unity-builder](https:/
 
 Message types: `job_request`, `job_result`, `status_query`, `status_response`, `shutdown`, `health_check`.
 
+#### File-Based Protocol
+
+The file-based transport uses a simple file exchange protocol:
+
+- Orchestrator writes `job-{jobId}.json` to the watch directory
+- Worker picks it up, deletes the file, executes the job
+- Worker writes `result-{jobId}.json` back to the watch directory
+- Worker writes `status/status.json` periodically
+- Orchestrator writes `shutdown.signal` to request shutdown
+
 ### Job Types
 
 - **Build jobs**: Specify a `buildTarget` for `BuildPipeline.BuildPlayer`, or a `buildMethod` (e.g., `MyNamespace.Builder.PerformBuild`) for custom static build methods.
@@ -83,6 +160,7 @@ The existing Hot Runner Monitor (`Window > Game CI > Experimental > Hot Runner M
 - Unity 2021.3+
 - [unity-builder](https://github.com/game-ci/unity-builder) cloned as a sibling project (for CLI commands)
 - For WebSocket transport on Windows: may require `netsh http add urlacl` for non-admin binding
+- For SignalR transport: `Microsoft.AspNetCore.SignalR.Client` NuGet package
 
 ## Related
 

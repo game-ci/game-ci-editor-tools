@@ -11,7 +11,7 @@ namespace GameCI.EditorTools.HotRunner
     public class HotRunnerSettings : ScriptableSingleton<HotRunnerSettings>
     {
         [SerializeField] private bool _enabled;
-        [SerializeField] private string _transport = "websocket";
+        [SerializeField] private string _transport = "named-pipe";
         [SerializeField] private string _host = "0.0.0.0"; // listen on all interfaces
         [SerializeField] private int _port = 9090;
         [SerializeField] private int _healthCheckIntervalSeconds = 30;
@@ -19,6 +19,7 @@ namespace GameCI.EditorTools.HotRunner
         [SerializeField] private int _maxJobsBeforeRecycle = 100;
         [SerializeField] private bool _autoStartOnDomainReload = true;
         [SerializeField] private string _runnerId = "";
+        [SerializeField] private string _fileBasedWatchDirectory = "";
 
         public bool Enabled
         {
@@ -79,6 +80,15 @@ namespace GameCI.EditorTools.HotRunner
                 }
                 return _runnerId;
             }
+        }
+
+        /// <summary>
+        /// Custom watch directory for file-based transport. When empty, uses the system temp directory.
+        /// </summary>
+        public string FileBasedWatchDirectory
+        {
+            get => _fileBasedWatchDirectory;
+            set { _fileBasedWatchDirectory = value; Save(true); }
         }
 
         /// <summary>

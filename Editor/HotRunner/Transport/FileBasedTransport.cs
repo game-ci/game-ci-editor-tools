@@ -1,0 +1,191 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using GameCI.EditorTools.HotRunner.Models;
+using UnityEngine;
+
+namespace GameCI.EditorTools.HotRunner.Transport
+{
+    /// <summary>
+    /// File-based transport -- watches a shared directory for job files.
+    /// Always available, no optional dependencies.
+    ///
+    /// Protocol:
+    /// - Orchestrator writes job-{jobId}.json to the watch directory
+    /// - Worker picks it up, deletes the file, executes the job
+    /// - Worker writes result-{jobId}.json
+    /// - Worker writes status.json periodically
+    /// - Orchestrator writes shutdown.signal to request shutdown
+    /// </summary>
+    public class FileBasedTransport : IHotRunnerTransport
+    {
+        private string _watchDirectory;
+        private FileSystemWatcher _watcher;
+        private FileSystemWatcher _shutdownWatcher;
+        private bool _isListening;
+        private CancellationTokenSource _cts;
+        private string _statusDirectory;
+
+        public bool IsListening => _isListening;
+        public event Action<HotRunnerJobRequest> OnJobReceived;
+        public event Action<string> OnStatusQueryReceived;
+        public event Action OnShutdownReceived;
+
+        public Task StartListeningAsync(string host, int port, CancellationToken cancellationToken)
+        {
+            // For file-based transport, "host" is the watch directory path
+            // "port" is ignored but we use it as a subfolder name for multi-runner support
+            _watchDirectory = string.IsNullOrEmpty(host) || host == "0.0.0.0" || host == "localhost"
+                ? Path.Combine(Path.GetTempPath(), "gameci-hotrunner", port.ToString())
+                : Path.Combine(host, port.ToString());
+
+            _statusDirectory = Path.Combine(_watchDirectory, "status");
+
+            Directory.CreateDirectory(_watchDirectory);
+            Directory.CreateDirectory(_statusDirectory);
+
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+            _watcher = new FileSystemWatcher(_watchDirectory, "*.json")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true
+            };
+
+            _watcher.Created += OnFileCreated;
+
+            // Also watch for shutdown signal
+            _shutdownWatcher = new FileSystemWatcher(_watchDirectory, "shutdown.signal")
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true
+            };
+            _shutdownWatcher.Created += (s, e) =>
+            {
+                try { File.Delete(e.FullPath); } catch { }
+                OnShutdownReceived?.Invoke();
+            };
+
+            // Process any existing job files (in case they were written before we started)
+            foreach (var file in Directory.GetFiles(_watchDirectory, "job-*.json"))
+            {
+                ProcessJobFile(file);
+            }
+
+            _isListening = true;
+            Debug.Log($"[GameCI] File-based transport watching: {_watchDirectory}");
+
+            return Task.CompletedTask;
+        }
+
+        private void OnFileCreated(object sender, FileSystemEventArgs e)
+        {
+            if (e.Name.StartsWith("job-"))
+            {
+                // Small delay to ensure file is fully written
+                Task.Delay(100).ContinueWith(_ => ProcessJobFile(e.FullPath));
+            }
+            else if (e.Name == "status-query.json")
+            {
+                try
+                {
+                    var content = ReadFileWithRetry(e.FullPath);
+                    File.Delete(e.FullPath);
+                    OnStatusQueryReceived?.Invoke(content);
+                }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[GameCI] Failed to process status query: {ex.Message}");
+                }
+            }
+        }
+
+        private void ProcessJobFile(string filePath)
+        {
+            try
+            {
+                if (!File.Exists(filePath)) return;
+
+                var json = ReadFileWithRetry(filePath);
+                File.Delete(filePath); // Acknowledge receipt by deleting
+
+                var request = JsonUtility.FromJson<HotRunnerJobRequest>(json);
+                if (request != null && !string.IsNullOrEmpty(request.jobId))
+                {
+                    OnJobReceived?.Invoke(request);
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[GameCI] Failed to process job file {filePath}: {ex.Message}");
+            }
+        }
+
+        private string ReadFileWithRetry(string path, int maxRetries = 3)
+        {
+            for (int i = 0; i < maxRetries; i++)
+            {
+                try
+                {
+                    return File.ReadAllText(path);
+                }
+                catch (IOException) when (i < maxRetries - 1)
+                {
+                    Thread.Sleep(50 * (i + 1));
+                }
+            }
+            return File.ReadAllText(path);
+        }
+
+        public void StopListening()
+        {
+            _isListening = false;
+            _watcher?.Dispose();
+            _watcher = null;
+            _shutdownWatcher?.Dispose();
+            _shutdownWatcher = null;
+        }
+
+        public Task SendStatusAsync(HotRunnerStatus status)
+        {
+            if (!_isListening || _statusDirectory == null) return Task.CompletedTask;
+
+            try
+            {
+                var json = JsonUtility.ToJson(status, true);
+                var path = Path.Combine(_statusDirectory, "status.json");
+                File.WriteAllText(path, json);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[GameCI] Failed to write status file: {ex.Message}");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task SendJobResultAsync(HotRunnerJobResult result)
+        {
+            if (!_isListening || _watchDirectory == null) return Task.CompletedTask;
+
+            try
+            {
+                var json = JsonUtility.ToJson(result, true);
+                var path = Path.Combine(_watchDirectory, $"result-{result.jobId}.json");
+                File.WriteAllText(path, json);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogError($"[GameCI] Failed to write result file: {ex.Message}");
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public void Dispose()
+        {
+            StopListening();
+        }
+    }
+}

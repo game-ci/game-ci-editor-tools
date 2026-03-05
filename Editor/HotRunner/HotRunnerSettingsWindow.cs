@@ -1,7 +1,10 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using GameCI.EditorTools.HotRunner.Models;
+using GameCI.EditorTools.HotRunner.Transport;
 
 namespace GameCI.EditorTools.HotRunner
 {
@@ -18,9 +21,16 @@ namespace GameCI.EditorTools.HotRunner
             window.minSize = new Vector2(420, 500);
         }
 
-        private readonly string[] _transportOptions = { "WebSocket", "Named Pipe" };
-        private readonly string[] _transportValues = { "websocket", "named-pipe" };
         private Vector2 _scrollPos;
+
+        // All known transports for display purposes (even when not available)
+        private static readonly (string value, string label, string defineSymbol, string dependency)[] AllTransports =
+        {
+            ("named-pipe", "Named Pipe", null, null),
+            ("file-based", "File-Based", null, null),
+            ("websocket", "WebSocket", "GAMECI_WEBSOCKETS", "System.Net.WebSockets"),
+            ("signalr", "SignalR", "GAMECI_SIGNALR", "Microsoft.AspNetCore.SignalR.Client NuGet package"),
+        };
 
         private void OnEnable()
         {
@@ -135,14 +145,11 @@ namespace GameCI.EditorTools.HotRunner
             if (EditorGUI.EndChangeCheck())
                 settings.Enabled = enabled;
 
-            // Transport dropdown
-            int currentTransportIndex = Array.IndexOf(_transportValues, settings.Transport);
-            if (currentTransportIndex < 0) currentTransportIndex = 0;
+            // Transport dropdown -- dynamic from registry + show unavailable greyed out
+            DrawTransportSelector(settings);
 
-            EditorGUI.BeginChangeCheck();
-            var transportIndex = EditorGUILayout.Popup("Transport", currentTransportIndex, _transportOptions);
-            if (EditorGUI.EndChangeCheck())
-                settings.Transport = _transportValues[transportIndex];
+            // Transport-specific configuration
+            DrawTransportSpecificSettings(settings);
 
             // Host field
             EditorGUI.BeginChangeCheck();
@@ -221,13 +228,99 @@ namespace GameCI.EditorTools.HotRunner
                 "When started, it listens for job requests from a unity-builder orchestrator and " +
                 "executes builds or tests without restarting Unity.\n\n" +
                 "Transport Options:\n" +
-                "- WebSocket: For remote orchestrators (accessible over network)\n" +
-                "- Named Pipe: For local orchestrators on the same machine (lower latency)\n\n" +
+                "- Named Pipe: Local orchestrator on the same machine (lowest latency, always available)\n" +
+                "- File-Based: Shared directory polling (always available, works across containers)\n" +
+                "- WebSocket: Remote orchestrators over network (requires GAMECI_WEBSOCKETS)\n" +
+                "- SignalR: Hub-based coordination (requires GAMECI_SIGNALR + NuGet package)\n\n" +
+                "Register custom transports via TransportFactory.Register<T>(\"name\").\n\n" +
                 "The server auto-recycles after the configured max jobs to prevent memory leaks.",
                 MessageType.Info);
             EditorGUILayout.EndVertical();
 
             EditorGUILayout.EndScrollView();
+        }
+
+        private void DrawTransportSelector(HotRunnerSettings settings)
+        {
+            // Build display list: available transports first, then unavailable ones
+            var availableTransports = new List<string>(TransportFactory.GetAvailableTransports());
+            var displayLabels = new List<string>();
+            var displayValues = new List<string>();
+
+            // Add available transports
+            foreach (var transport in AllTransports)
+            {
+                if (availableTransports.Contains(transport.value))
+                {
+                    displayLabels.Add(transport.label);
+                    displayValues.Add(transport.value);
+                }
+            }
+
+            // Add any custom registered transports not in our known list
+            foreach (var name in availableTransports)
+            {
+                if (!AllTransports.Any(t => string.Equals(t.value, name, StringComparison.OrdinalIgnoreCase)))
+                {
+                    displayLabels.Add($"{name} (custom)");
+                    displayValues.Add(name);
+                }
+            }
+
+            int currentIndex = displayValues.IndexOf(settings.Transport);
+            if (currentIndex < 0) currentIndex = 0;
+
+            EditorGUI.BeginChangeCheck();
+            var transportIndex = EditorGUILayout.Popup("Transport", currentIndex, displayLabels.ToArray());
+            if (EditorGUI.EndChangeCheck() && transportIndex >= 0 && transportIndex < displayValues.Count)
+                settings.Transport = displayValues[transportIndex];
+
+            // Show unavailable transports as help text
+            foreach (var transport in AllTransports)
+            {
+                if (!string.IsNullOrEmpty(transport.defineSymbol) && !availableTransports.Contains(transport.value))
+                {
+                    EditorGUILayout.HelpBox(
+                        $"{transport.label}: Add {transport.defineSymbol} to Scripting Define Symbols to enable." +
+                        (transport.dependency != null ? $" Requires {transport.dependency}." : ""),
+                        MessageType.None);
+                }
+            }
+        }
+
+        private void DrawTransportSpecificSettings(HotRunnerSettings settings)
+        {
+            if (string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase))
+            {
+                EditorGUILayout.Space(4);
+                EditorGUILayout.LabelField("File-Based Transport Settings", EditorStyles.miniLabel);
+
+                EditorGUI.BeginChangeCheck();
+                var watchDir = EditorGUILayout.TextField("Watch Directory", settings.FileBasedWatchDirectory);
+                if (EditorGUI.EndChangeCheck())
+                    settings.FileBasedWatchDirectory = watchDir;
+
+                if (string.IsNullOrEmpty(settings.FileBasedWatchDirectory))
+                {
+                    var defaultPath = System.IO.Path.Combine(
+                        System.IO.Path.GetTempPath(), "gameci-hotrunner", settings.Port.ToString());
+                    EditorGUILayout.HelpBox(
+                        $"Using default directory: {defaultPath}\n" +
+                        "Set a custom path for shared/network directory scenarios.",
+                        MessageType.Info);
+                }
+
+                EditorGUILayout.Space(4);
+            }
+            else if (string.Equals(settings.Transport, "signalr", StringComparison.OrdinalIgnoreCase))
+            {
+                EditorGUILayout.Space(4);
+                EditorGUILayout.HelpBox(
+                    "SignalR transport connects to a hub at http://{host}:{port}/hot-runner. " +
+                    "Ensure the hub server is running and accessible.",
+                    MessageType.Info);
+                EditorGUILayout.Space(4);
+            }
         }
     }
 }

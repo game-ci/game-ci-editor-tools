@@ -63,8 +63,14 @@ namespace GameCI.EditorTools.HotRunner
 
             try
             {
+                // For file-based transport, use the watch directory as the host parameter
+                var host = string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrEmpty(settings.FileBasedWatchDirectory)
+                    ? settings.FileBasedWatchDirectory
+                    : settings.Host;
+
                 await _transport.StartListeningAsync(
-                    settings.Host, settings.Port, _cancellationTokenSource.Token);
+                    host, settings.Port, _cancellationTokenSource.Token);
                 _isRunning = true;
                 _healthReporter.Start();
                 Debug.Log(
