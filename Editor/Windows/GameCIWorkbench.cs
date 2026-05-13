@@ -26,6 +26,7 @@ namespace GameCI.EditorTools.Windows
 
         static GameCIWorkbench()
         {
+            if (Application.isBatchMode) return;
             InitGameCiWorkbench();
         }
 
