@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
+using GameCI.EditorTools.HotRunner;
+using GameCI.EditorTools.HotRunner.Models;
 
 namespace GameCI.EditorTools.Windows.Experimental
 {
@@ -70,6 +72,33 @@ namespace GameCI.EditorTools.Windows.Experimental
                 "This feature requires the Hot Runner Protocol in unity-builder (not yet stable).",
                 MessageType.Warning);
             EditorGUILayout.Space(4);
+
+            // Local Hot Runner Server Status
+            EditorGUILayout.LabelField("Local Hot Runner Server", EditorStyles.boldLabel);
+            EditorGUILayout.BeginVertical(EditorStyles.helpBox);
+            if (HotRunnerServer.IsRunning)
+            {
+                var health = HotRunnerServer.Health;
+                var status = health?.BuildStatus();
+                EditorGUILayout.LabelField("Status: Running", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField($"Runner ID: {HotRunnerSettings.instance.RunnerId}");
+                EditorGUILayout.LabelField($"Transport: {HotRunnerSettings.instance.Transport}://{HotRunnerSettings.instance.Host}:{HotRunnerSettings.instance.Port}");
+                if (status != null)
+                {
+                    EditorGUILayout.LabelField($"State: {status.state}");
+                    EditorGUILayout.LabelField($"Jobs Completed: {status.jobsCompleted}");
+                    EditorGUILayout.LabelField($"Memory: {status.memoryUsageMB} MB");
+                    EditorGUILayout.LabelField($"Uptime: {TimeSpan.FromSeconds(status.uptimeSeconds):hh\\:mm\\:ss}");
+                }
+                if (GUILayout.Button("Stop Hot Runner")) HotRunnerServer.Stop();
+            }
+            else
+            {
+                EditorGUILayout.LabelField("Status: Stopped");
+                if (GUILayout.Button("Start Hot Runner")) HotRunnerServer.Start();
+            }
+            EditorGUILayout.EndVertical();
+            EditorGUILayout.Space(8);
 
             // Transport configuration
             EditorGUILayout.LabelField("Runner Transport", EditorStyles.boldLabel);

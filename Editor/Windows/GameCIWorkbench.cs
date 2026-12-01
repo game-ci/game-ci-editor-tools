@@ -9,7 +9,6 @@ using UnityEngine;
 
 namespace GameCI.EditorTools.Windows
 {
-    [InitializeOnLoad]
     public class GameCIWorkbench : EditorWindow
     {
         private static bool _installed;
@@ -23,12 +22,6 @@ namespace GameCI.EditorTools.Windows
         private static string _selectedBuild;
         private static bool _showStatus, _showCustomCommandOptions, _showGarbageCollection;
         private static string _selectedBuildContent;
-
-        static GameCIWorkbench()
-        {
-            if (Application.isBatchMode) return;
-            InitGameCiWorkbench();
-        }
 
         static async void InitGameCiWorkbench()
         {

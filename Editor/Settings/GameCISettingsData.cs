@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using UnityEditor;
 using UnityEngine;
 
@@ -42,6 +43,7 @@ namespace GameCI.EditorTools.Settings
                 settings = ScriptableObject.CreateInstance<GameCISettingsData>();
                 settings.AWS = false;
                 settings.Overrides = new List<InputOverride>();
+                Directory.CreateDirectory(Path.GetDirectoryName(k_MyCustomSettingsPath));
                 AssetDatabase.CreateAsset(settings, k_MyCustomSettingsPath);
                 AssetDatabase.SaveAssets();
             }
