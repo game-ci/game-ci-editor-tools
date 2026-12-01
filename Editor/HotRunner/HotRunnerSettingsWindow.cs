@@ -69,8 +69,14 @@ namespace GameCI.EditorTools.HotRunner
 
                 EditorGUILayout.LabelField("Status", "Running");
                 EditorGUILayout.LabelField("Runner ID", settings.RunnerId);
-                EditorGUILayout.LabelField("Endpoint",
-                    $"{settings.Transport}://{settings.Host}:{settings.Port}");
+                if (string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorGUILayout.LabelField("Watch Directory", GetWatchDirectory(settings));
+                }
+                else
+                {
+                    EditorGUILayout.LabelField("Endpoint", $"http://{settings.Host}:{settings.Port}/");
+                }
 
                 if (status != null)
                 {
@@ -148,7 +154,15 @@ namespace GameCI.EditorTools.HotRunner
             EditorGUI.BeginChangeCheck();
             var enabled = EditorGUILayout.Toggle("Enabled", settings.Enabled);
             if (EditorGUI.EndChangeCheck())
+            {
                 settings.Enabled = enabled;
+                if (!enabled && HotRunnerServer.IsRunning)
+                    HotRunnerServer.Stop();
+                else if (enabled && settings.AutoStartOnDomainReload && !HotRunnerServer.IsRunning)
+                    HotRunnerServer.Start();
+            }
+
+            EditorGUI.BeginDisabledGroup(HotRunnerServer.IsRunning);
 
             // Transport dropdown -- dynamic from registry + show unavailable greyed out
             DrawTransportSelector(settings);
@@ -156,11 +170,14 @@ namespace GameCI.EditorTools.HotRunner
             // Transport-specific configuration
             DrawTransportSpecificSettings(settings);
 
-            // Host field
-            EditorGUI.BeginChangeCheck();
-            var host = EditorGUILayout.TextField("Host", settings.Host);
-            if (EditorGUI.EndChangeCheck())
-                settings.Host = host;
+            // Host is only used by network transports. The file transport has its own directory setting.
+            if (!string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase))
+            {
+                EditorGUI.BeginChangeCheck();
+                var host = EditorGUILayout.TextField("Host", settings.Host);
+                if (EditorGUI.EndChangeCheck())
+                    settings.Host = host;
+            }
 
             // Port field
             EditorGUI.BeginChangeCheck();
@@ -200,6 +217,7 @@ namespace GameCI.EditorTools.HotRunner
             if (EditorGUI.EndChangeCheck())
                 settings.AutoStartOnDomainReload = autoStart;
 
+            EditorGUI.EndDisabledGroup();
             EditorGUILayout.EndVertical();
             EditorGUILayout.Space(12);
 
@@ -208,8 +226,8 @@ namespace GameCI.EditorTools.HotRunner
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.LabelField("Runner ID", settings.RunnerId);
             EditorGUILayout.HelpBox(
-                "The runner ID uniquely identifies this Unity editor instance to the orchestrator. " +
-                "Regenerate if you cloned this project from another machine to avoid ID collisions.",
+                "The runner ID identifies this editor instance in status and log output. This preview does not register with Orchestrator. " +
+                "Regenerate if you copied this project so each local runner has its own ID.",
                 MessageType.Info);
             if (GUILayout.Button("Regenerate Runner ID"))
             {
@@ -229,9 +247,9 @@ namespace GameCI.EditorTools.HotRunner
             EditorGUILayout.LabelField("Help", EditorStyles.boldLabel);
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             EditorGUILayout.HelpBox(
-                "The Hot Runner Worker turns this Unity Editor into a persistent build/test worker. " +
-                "When started, it listens for job requests from a unity-builder orchestrator and " +
-                "executes builds or tests without restarting Unity.\n\n" +
+                "The Hot Runner Worker turns this Unity Editor into a persistent build worker. " +
+                "When started, it listens for supported build requests and executes them without restarting Unity. " +
+                "Test jobs are not supported in this preview.\n\n" +
                 "Transport Options:\n" +
                 "- File-Based: Shared directory job exchange (default; no network listener)\n" +
                 "- HTTP: REST API (unauthenticated; loopback-only by default)\n" +
@@ -305,8 +323,7 @@ namespace GameCI.EditorTools.HotRunner
 
                 if (string.IsNullOrEmpty(settings.FileBasedWatchDirectory))
                 {
-                    var defaultPath = System.IO.Path.Combine(
-                        System.IO.Path.GetTempPath(), "gameci-hotrunner", settings.Port.ToString());
+                    var defaultPath = GetWatchDirectory(settings);
                     EditorGUILayout.HelpBox(
                         $"Using default directory: {defaultPath}\n" +
                         "Set a custom path for shared/network directory scenarios. This path is used directly.",
@@ -330,6 +347,11 @@ namespace GameCI.EditorTools.HotRunner
                     MessageType.Info);
                 EditorGUILayout.Space(4);
             }
+        }
+
+        private static string GetWatchDirectory(HotRunnerSettings settings)
+        {
+            return FileBasedTransport.ResolveWatchDirectory(settings.FileBasedWatchDirectory, settings.Port);
         }
     }
 }

@@ -72,7 +72,8 @@ namespace GameCI.EditorTools.HotRunner
             }
 
             BuildTarget target;
-            if (!Enum.TryParse(request.buildTarget, true, out target))
+            if (!Enum.TryParse(request.buildTarget, true, out target) ||
+                !Enum.IsDefined(typeof(BuildTarget), target))
             {
                 stopwatch.Stop();
                 return new HotRunnerJobResult

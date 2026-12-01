@@ -6,9 +6,8 @@ using GameCI.EditorTools.HotRunner.Models;
 namespace GameCI.EditorTools.HotRunner.Transport
 {
     /// <summary>
-    /// Transport abstraction for the hot runner worker. Implementations handle
-    /// the specifics of WebSocket or Named Pipe communication while the server
-    /// logic remains transport-agnostic.
+    /// Transport abstraction for the hot runner preview. Implementations handle
+    /// job exchange while the server logic remains transport-agnostic.
     /// </summary>
     public interface IHotRunnerTransport : IDisposable
     {
@@ -29,7 +28,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         bool IsListening { get; }
 
         /// <summary>
-        /// Fired when a job request is received from a connected orchestrator.
+        /// Fired when a job request is received from a connected client.
         /// </summary>
         event Action<HotRunnerJobRequest> OnJobReceived;
 
