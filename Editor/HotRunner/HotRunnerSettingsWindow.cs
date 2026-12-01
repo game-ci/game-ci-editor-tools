@@ -26,11 +26,8 @@ namespace GameCI.EditorTools.HotRunner
         // All known transports for display purposes (even when not available)
         private static readonly (string value, string label, string defineSymbol, string dependency)[] AllTransports =
         {
-            ("named-pipe", "Named Pipe", null, null),
             ("file-based", "File-Based", null, null),
             ("http", "HTTP", null, null),
-            ("websocket", "WebSocket", "GAMECI_WEBSOCKETS", "System.Net.WebSockets"),
-            ("signalr", "SignalR", "GAMECI_SIGNALR", "Microsoft.AspNetCore.SignalR.Client NuGet package"),
         };
 
         private void OnEnable()
@@ -140,6 +137,13 @@ namespace GameCI.EditorTools.HotRunner
             EditorGUILayout.LabelField("Configuration", EditorStyles.boldLabel);
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
 
+            if (settings.Transport == "http")
+            {
+                EditorGUILayout.HelpBox(
+                    "Network transports do not authenticate callers. Keep Host on 127.0.0.1 unless you have protected this endpoint with a trusted network or reverse proxy.",
+                    MessageType.Warning);
+            }
+
             // Enabled toggle
             EditorGUI.BeginChangeCheck();
             var enabled = EditorGUILayout.Toggle("Enabled", settings.Enabled);
@@ -229,12 +233,9 @@ namespace GameCI.EditorTools.HotRunner
                 "When started, it listens for job requests from a unity-builder orchestrator and " +
                 "executes builds or tests without restarting Unity.\n\n" +
                 "Transport Options:\n" +
-                "- Named Pipe: Local orchestrator on the same machine (lowest latency, always available)\n" +
-                "- File-Based: Shared directory polling (always available, works across containers)\n" +
-                "- HTTP: REST API server, curl-friendly (always available, no dependencies)\n" +
-                "- WebSocket: Remote orchestrators over network (requires GAMECI_WEBSOCKETS)\n" +
-                "- SignalR: Hub-based coordination (requires GAMECI_SIGNALR + NuGet package)\n\n" +
-                "Register custom transports via TransportFactory.Register<T>(\"name\").\n\n" +
+                "- File-Based: Shared directory job exchange (default; no network listener)\n" +
+                "- HTTP: REST API (unauthenticated; loopback-only by default)\n" +
+                "Custom transports can be registered via TransportFactory.Register<T>(\"name\").\n\n" +
                 "The server auto-recycles after the configured max jobs to prevent memory leaks.",
                 MessageType.Info);
             EditorGUILayout.EndVertical();
@@ -326,15 +327,6 @@ namespace GameCI.EditorTools.HotRunner
                     "  GET  /result/{id} - Poll for job result\n" +
                     "  GET  /health      - Health check\n" +
                     "  POST /shutdown    - Request shutdown",
-                    MessageType.Info);
-                EditorGUILayout.Space(4);
-            }
-            else if (string.Equals(settings.Transport, "signalr", StringComparison.OrdinalIgnoreCase))
-            {
-                EditorGUILayout.Space(4);
-                EditorGUILayout.HelpBox(
-                    "SignalR transport connects to a hub at http://{host}:{port}/hot-runner. " +
-                    "Ensure the hub server is running and accessible.",
                     MessageType.Info);
                 EditorGUILayout.Space(4);
             }

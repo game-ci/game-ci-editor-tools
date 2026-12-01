@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.IO;
 using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityEditor;
 using GameCI.EditorTools.HotRunner.Models;
 using UnityEngine;
 
@@ -28,6 +30,9 @@ namespace GameCI.EditorTools.HotRunner.Transport
         private CancellationTokenSource _cts;
         private readonly ConcurrentDictionary<string, HotRunnerJobResult> _results = new ConcurrentDictionary<string, HotRunnerJobResult>();
         private HotRunnerStatus _lastStatus;
+        private readonly ConcurrentDictionary<string, byte> _acceptedJobs = new ConcurrentDictionary<string, byte>();
+        private readonly ConcurrentQueue<Action> _editorActions = new ConcurrentQueue<Action>();
+        private string _lastStatusJson = "{\"state\":\"starting\"}";
 
         public bool IsListening => _isListening;
         public event Action<HotRunnerJobRequest> OnJobReceived;
@@ -43,6 +48,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
             _listener.Prefixes.Add(prefix);
             _listener.Start();
             _isListening = true;
+            EditorApplication.update += DrainEditorActions;
 
             // Start accepting requests in background
             Task.Run(() => AcceptLoop(_cts.Token), _cts.Token);
@@ -59,7 +65,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                 {
                     var context = await _listener.GetContextAsync();
                     // Don't await -- handle each request independently
-                    _ = Task.Run(() => HandleRequest(context), token);
+                    _ = Task.Run(() => HandleRequestAsync(context), token);
                 }
                 catch (HttpListenerException) when (token.IsCancellationRequested || !_isListening)
                 {
@@ -76,7 +82,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
             }
         }
 
-        private void HandleRequest(HttpListenerContext context)
+        private async Task HandleRequestAsync(HttpListenerContext context)
         {
             var request = context.Request;
             var response = context.Response;
@@ -95,12 +101,8 @@ namespace GameCI.EditorTools.HotRunner.Transport
                     case "/status":
                         if (request.HttpMethod == "GET")
                         {
-                            OnStatusQueryReceived?.Invoke("http-query");
                             // Return last known status
-                            var statusJson = _lastStatus != null
-                                ? JsonUtility.ToJson(_lastStatus)
-                                : "{\"state\":\"unknown\"}";
-                            WriteResponse(response, 200, statusJson);
+                            WriteResponse(response, 200, _lastStatusJson);
                         }
                         else
                         {
@@ -111,8 +113,13 @@ namespace GameCI.EditorTools.HotRunner.Transport
                     case "/job":
                         if (request.HttpMethod == "POST")
                         {
+                            if (request.ContentLength64 > 1024 * 1024)
+                            {
+                                WriteResponse(response, 413, "{\"error\":\"Request body too large\"}");
+                                break;
+                            }
                             var body = ReadBody(request);
-                            var jobRequest = JsonUtility.FromJson<HotRunnerJobRequest>(body);
+                            var jobRequest = await ParseJobOnEditorThreadAsync(body);
 
                             if (jobRequest == null || string.IsNullOrEmpty(jobRequest.jobId))
                             {
@@ -120,9 +127,14 @@ namespace GameCI.EditorTools.HotRunner.Transport
                             }
                             else
                             {
-                                OnJobReceived?.Invoke(jobRequest);
+                                if (!_acceptedJobs.TryAdd(jobRequest.jobId, 0))
+                                {
+                                    WriteResponse(response, 409, "{\"error\":\"Duplicate job ID\"}");
+                                    break;
+                                }
                                 WriteResponse(response, 202,
                                     $"{{\"accepted\":true,\"jobId\":\"{EscapeJson(jobRequest.jobId)}\",\"pollUrl\":\"/result/{EscapeJson(jobRequest.jobId)}\"}}");
+                                _editorActions.Enqueue(() => OnJobReceived?.Invoke(jobRequest));
                             }
                         }
                         else
@@ -135,7 +147,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                         if (request.HttpMethod == "POST")
                         {
                             WriteResponse(response, 200, "{\"shutting_down\":true}");
-                            OnShutdownReceived?.Invoke();
+                            _editorActions.Enqueue(() => OnShutdownReceived?.Invoke());
                         }
                         else
                         {
@@ -172,7 +184,27 @@ namespace GameCI.EditorTools.HotRunner.Transport
                     WriteResponse(response, 500, $"{{\"error\":\"{EscapeJson(ex.Message)}\"}}");
                 }
                 catch { }
-                Debug.LogError($"[GameCI] HTTP request error: {ex.Message}");
+                _editorActions.Enqueue(() => Debug.LogError($"[GameCI] HTTP request error: {ex.Message}"));
+            }
+        }
+
+        private Task<HotRunnerJobRequest> ParseJobOnEditorThreadAsync(string body)
+        {
+            var completion = new TaskCompletionSource<HotRunnerJobRequest>();
+            _editorActions.Enqueue(() =>
+            {
+                try { completion.TrySetResult(JsonUtility.FromJson<HotRunnerJobRequest>(body)); }
+                catch (Exception ex) { completion.TrySetException(ex); }
+            });
+            return completion.Task;
+        }
+
+        private void DrainEditorActions()
+        {
+            while (_editorActions.TryDequeue(out var action))
+            {
+                try { action(); }
+                catch (Exception ex) { Debug.LogException(ex); }
             }
         }
 
@@ -188,11 +220,9 @@ namespace GameCI.EditorTools.HotRunner.Transport
         {
             response.StatusCode = statusCode;
             response.ContentType = "application/json";
-            response.Headers.Add("Access-Control-Allow-Origin", "*"); // CORS for browser-based tools
             var buffer = Encoding.UTF8.GetBytes(json);
             response.ContentLength64 = buffer.Length;
-            response.OutputStream.Write(buffer, 0, buffer.Length);
-            response.OutputStream.Close();
+            using (var stream = response.OutputStream) stream.Write(buffer, 0, buffer.Length);
         }
 
         private string EscapeJson(string text)
@@ -203,6 +233,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public void StopListening()
         {
             _isListening = false;
+            EditorApplication.update -= DrainEditorActions;
             _cts?.Cancel();
             try { _listener?.Stop(); } catch { }
             try { _listener?.Close(); } catch { }
@@ -211,6 +242,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public Task SendStatusAsync(HotRunnerStatus status)
         {
             _lastStatus = status; // Cache for GET /status requests
+            _lastStatusJson = JsonUtility.ToJson(status);
             return Task.CompletedTask;
         }
 
@@ -227,6 +259,8 @@ namespace GameCI.EditorTools.HotRunner.Transport
         {
             StopListening();
             _results.Clear();
+            _acceptedJobs.Clear();
+            while (_editorActions.TryDequeue(out _)) { }
         }
     }
 }

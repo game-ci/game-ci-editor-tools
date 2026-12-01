@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using UnityEditor;
 using GameCI.EditorTools.HotRunner.Models;
 using UnityEngine;
 
@@ -26,6 +28,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         private bool _isListening;
         private CancellationTokenSource _cts;
         private string _statusDirectory;
+        private readonly ConcurrentQueue<Action> _editorActions = new ConcurrentQueue<Action>();
 
         public bool IsListening => _isListening;
         public event Action<HotRunnerJobRequest> OnJobReceived;
@@ -46,26 +49,27 @@ namespace GameCI.EditorTools.HotRunner.Transport
             Directory.CreateDirectory(_statusDirectory);
 
             _cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            EditorApplication.update += DrainEditorActions;
 
             _watcher = new FileSystemWatcher(_watchDirectory, "*.json")
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime,
-                EnableRaisingEvents = true
+                EnableRaisingEvents = false
             };
-
             _watcher.Created += OnFileCreated;
+            _watcher.EnableRaisingEvents = true;
 
             // Also watch for shutdown signal
             _shutdownWatcher = new FileSystemWatcher(_watchDirectory, "shutdown.signal")
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime,
-                EnableRaisingEvents = true
             };
             _shutdownWatcher.Created += (s, e) =>
             {
                 try { File.Delete(e.FullPath); } catch { }
-                OnShutdownReceived?.Invoke();
+                _editorActions.Enqueue(() => OnShutdownReceived?.Invoke());
             };
+            _shutdownWatcher.EnableRaisingEvents = true;
 
             // Process any existing job files (in case they were written before we started)
             foreach (var file in Directory.GetFiles(_watchDirectory, "job-*.json"))
@@ -84,7 +88,11 @@ namespace GameCI.EditorTools.HotRunner.Transport
             if (e.Name.StartsWith("job-"))
             {
                 // Small delay to ensure file is fully written
-                Task.Delay(100).ContinueWith(_ => ProcessJobFile(e.FullPath));
+                Task.Delay(100).ContinueWith(_ =>
+                {
+                    if (_cts == null || _cts.IsCancellationRequested) return;
+                    _editorActions.Enqueue(() => ProcessJobFile(e.FullPath));
+                });
             }
             else if (e.Name == "status-query.json")
             {
@@ -92,7 +100,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                 {
                     var content = ReadFileWithRetry(e.FullPath);
                     File.Delete(e.FullPath);
-                    OnStatusQueryReceived?.Invoke(content);
+                    _editorActions.Enqueue(() => OnStatusQueryReceived?.Invoke(content));
                 }
                 catch (Exception ex)
                 {
@@ -112,13 +120,20 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
                 var request = JsonUtility.FromJson<HotRunnerJobRequest>(json);
                 if (request != null && !string.IsNullOrEmpty(request.jobId))
-                {
                     OnJobReceived?.Invoke(request);
-                }
             }
             catch (Exception ex)
             {
                 Debug.LogError($"[GameCI] Failed to process job file {filePath}: {ex.Message}");
+            }
+        }
+
+        private void DrainEditorActions()
+        {
+            while (_editorActions.TryDequeue(out var action))
+            {
+                try { action(); }
+                catch (Exception ex) { Debug.LogException(ex); }
             }
         }
 
@@ -141,6 +156,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public void StopListening()
         {
             _isListening = false;
+            EditorApplication.update -= DrainEditorActions;
             _watcher?.Dispose();
             _watcher = null;
             _shutdownWatcher?.Dispose();
@@ -186,6 +202,10 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public void Dispose()
         {
             StopListening();
+            _cts?.Cancel();
+            _cts?.Dispose();
+            _cts = null;
+            while (_editorActions.TryDequeue(out _)) { }
         }
     }
 }

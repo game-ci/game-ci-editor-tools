@@ -11,8 +11,10 @@ namespace GameCI.EditorTools.HotRunner
     public class HotRunnerSettings : ScriptableSingleton<HotRunnerSettings>
     {
         [SerializeField] private bool _enabled;
-        [SerializeField] private string _transport = "named-pipe";
-        [SerializeField] private string _host = "0.0.0.0"; // listen on all interfaces
+        [SerializeField] private string _transport = "file-based";
+        // Network transports bind to loopback by default. Exposing an unauthenticated
+        // build endpoint to the LAN is unsafe; users must explicitly opt into it.
+        [SerializeField] private string _host = "127.0.0.1";
         [SerializeField] private int _port = 9090;
         [SerializeField] private int _healthCheckIntervalSeconds = 30;
         [SerializeField] private int _maxIdleTimeSeconds = 3600;

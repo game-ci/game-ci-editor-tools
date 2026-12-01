@@ -22,6 +22,11 @@ namespace GameCI.EditorTools.HotRunner
             var stopwatch = Stopwatch.StartNew();
             var output = new StringBuilder();
 
+            if (request == null || string.IsNullOrWhiteSpace(request.jobId))
+            {
+                return new HotRunnerJobResult { success = false, exitCode = 1, output = "A jobId is required." };
+            }
+
             try
             {
                 if (!string.IsNullOrEmpty(request.testMode))
@@ -150,7 +155,7 @@ namespace GameCI.EditorTools.HotRunner
                 };
             }
 
-            var method = type.GetMethod(methodName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            var method = type.GetMethod(methodName, BindingFlags.Public | BindingFlags.Static);
             if (method == null)
             {
                 stopwatch.Stop();
@@ -161,6 +166,19 @@ namespace GameCI.EditorTools.HotRunner
                     exitCode = 1,
                     durationSeconds = stopwatch.Elapsed.TotalSeconds,
                     output = $"Build method not found: {request.buildMethod}"
+                };
+            }
+
+            if (method.GetParameters().Length != 0 || method.ReturnType != typeof(void))
+            {
+                stopwatch.Stop();
+                return new HotRunnerJobResult
+                {
+                    jobId = request.jobId,
+                    success = false,
+                    exitCode = 1,
+                    durationSeconds = stopwatch.Elapsed.TotalSeconds,
+                    output = $"Build method must be a parameterless static void method: {request.buildMethod}"
                 };
             }
 
@@ -201,160 +219,14 @@ namespace GameCI.EditorTools.HotRunner
         private static HotRunnerJobResult ExecuteTestJob(
             HotRunnerJobRequest request, Stopwatch stopwatch, StringBuilder output)
         {
-            output.AppendLine($"Starting {request.testMode} tests");
-            Debug.Log($"[GameCI] Starting {request.testMode} tests");
-
-            // Use Unity Test Framework API via reflection to avoid hard dependency on
-            // com.unity.test-framework. The package may or may not be installed.
-            var testRunnerApiType = FindType("UnityEditor.TestTools.TestRunner.Api.TestRunnerApi");
-            if (testRunnerApiType == null)
-            {
-                stopwatch.Stop();
-                return new HotRunnerJobResult
-                {
-                    jobId = request.jobId,
-                    success = false,
-                    exitCode = 1,
-                    durationSeconds = stopwatch.Elapsed.TotalSeconds,
-                    output = $"{output}Unity Test Framework API not available. " +
-                             "Ensure com.unity.test-framework package is installed."
-                };
-            }
-
-            // Resolve TestPlatform enum
-            var testPlatformType = FindType("UnityEditor.TestTools.TestRunner.Api.TestPlatform");
-            if (testPlatformType == null)
-            {
-                stopwatch.Stop();
-                return new HotRunnerJobResult
-                {
-                    jobId = request.jobId,
-                    success = false,
-                    exitCode = 1,
-                    durationSeconds = stopwatch.Elapsed.TotalSeconds,
-                    output = $"{output}TestPlatform enum not found in Test Framework API."
-                };
-            }
-
-            object testPlatform;
-            switch (request.testMode?.ToLowerInvariant())
-            {
-                case "editmode":
-                    testPlatform = Enum.Parse(testPlatformType, "EditMode");
-                    break;
-                case "playmode":
-                    testPlatform = Enum.Parse(testPlatformType, "PlayMode");
-                    break;
-                default:
-                    testPlatform = Enum.Parse(testPlatformType, "EditMode");
-                    break;
-            }
-
-            // Create TestRunnerApi instance
-            var api = UnityEngine.ScriptableObject.CreateInstance(testRunnerApiType);
-
-            // Build ExecutionSettings
-            var executionSettingsType = FindType("UnityEditor.TestTools.TestRunner.Api.ExecutionSettings");
-            if (executionSettingsType == null)
-            {
-                stopwatch.Stop();
-                UnityEngine.Object.DestroyImmediate(api);
-                return new HotRunnerJobResult
-                {
-                    jobId = request.jobId,
-                    success = false,
-                    exitCode = 1,
-                    durationSeconds = stopwatch.Elapsed.TotalSeconds,
-                    output = $"{output}ExecutionSettings type not found in Test Framework API."
-                };
-            }
-
-            // Create filter
-            var filterType = FindType("UnityEditor.TestTools.TestRunner.Api.Filter");
-            object filter = null;
-            if (filterType != null)
-            {
-                filter = Activator.CreateInstance(filterType);
-                var testModeField = filterType.GetField("testMode");
-                if (testModeField != null)
-                    testModeField.SetValue(filter, (int)testPlatform);
-
-                // Set test suite path filter if specified
-                if (!string.IsNullOrEmpty(request.testSuitePath))
-                {
-                    var groupNamesField = filterType.GetField("groupNames");
-                    if (groupNamesField != null)
-                        groupNamesField.SetValue(filter, new[] { request.testSuitePath });
-                }
-            }
-
-            var settings = Activator.CreateInstance(executionSettingsType);
-
-            // Set filter on execution settings
-            if (filter != null)
-            {
-                var filtersField = executionSettingsType.GetField("filters");
-                if (filtersField != null)
-                {
-                    var filterArray = Array.CreateInstance(filterType, 1);
-                    filterArray.SetValue(filter, 0);
-                    filtersField.SetValue(settings, filterArray);
-                }
-                else
-                {
-                    // Older API may have a single filter property
-                    var filterProp = executionSettingsType.GetProperty("filter") ??
-                                     executionSettingsType.GetProperty("Filter");
-                    if (filterProp != null)
-                        filterProp.SetValue(settings, filter);
-                }
-            }
-
-            // Execute via reflection: api.Execute(settings)
-            var executeMethod = testRunnerApiType.GetMethod("Execute",
-                BindingFlags.Public | BindingFlags.Instance);
-            if (executeMethod != null)
-            {
-                try
-                {
-                    executeMethod.Invoke(api, new[] { settings });
-                    output.AppendLine("Test execution initiated via TestRunnerApi.");
-                    output.AppendLine("Note: Tests run asynchronously. Results will be reported when complete.");
-                }
-                catch (TargetInvocationException ex)
-                {
-                    var inner = ex.InnerException ?? ex;
-                    output.AppendLine($"Test execution failed: {inner.Message}");
-                    stopwatch.Stop();
-                    UnityEngine.Object.DestroyImmediate(api);
-                    return new HotRunnerJobResult
-                    {
-                        jobId = request.jobId,
-                        success = false,
-                        exitCode = 1,
-                        durationSeconds = stopwatch.Elapsed.TotalSeconds,
-                        output = output.ToString()
-                    };
-                }
-            }
-            else
-            {
-                output.AppendLine("TestRunnerApi.Execute method not found. Test Framework API may be incompatible.");
-            }
-
             stopwatch.Stop();
-            UnityEngine.Object.DestroyImmediate(api);
-
             return new HotRunnerJobResult
             {
                 jobId = request.jobId,
-                success = true,
-                exitCode = 0,
+                success = false,
+                exitCode = 1,
                 durationSeconds = stopwatch.Elapsed.TotalSeconds,
-                output = output.ToString(),
-                testResultsPath = !string.IsNullOrEmpty(request.testSuitePath)
-                    ? "TestResults/results.xml"
-                    : null
+                output = "Test jobs are not supported by this preview worker. Use the GameCI CLI test workflow until asynchronous Test Framework result collection is implemented."
             };
         }
 

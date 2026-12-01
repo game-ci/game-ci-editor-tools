@@ -84,9 +84,9 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         private static string GetDefaultTransport()
         {
-            // Prefer in order: named-pipe (local, fast), file-based (always works), http (simple remote), websocket, signalr
-            if (_registry.ContainsKey("named-pipe")) return "named-pipe";
+            // File-based transport is the only built-in default with no open network listener.
             if (_registry.ContainsKey("file-based")) return "file-based";
+            if (_registry.ContainsKey("named-pipe")) return "named-pipe";
             if (_registry.ContainsKey("http")) return "http";
             if (_registry.ContainsKey("websocket")) return "websocket";
             if (_registry.ContainsKey("signalr")) return "signalr";
@@ -98,18 +98,9 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         private static void RegisterBuiltInTransports()
         {
-            // Always available
-            Register("named-pipe", typeof(NamedPipeTransport));
+            // Supported first-use transports. Network transport defaults to loopback.
             Register("file-based", typeof(FileBasedTransport));
             Register("http", typeof(HttpTransport));
-
-            // Conditionally available
-#if GAMECI_WEBSOCKETS
-            Register("websocket", typeof(WebSocketTransport));
-#endif
-#if GAMECI_SIGNALR
-            Register("signalr", typeof(SignalRTransport));
-#endif
         }
     }
 }

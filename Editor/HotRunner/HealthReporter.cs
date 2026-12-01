@@ -23,6 +23,7 @@ namespace GameCI.EditorTools.HotRunner
         private double _lastCheckTime;
         private int _intervalSeconds;
         private bool _running;
+        private double _lastJobActivityTime;
 
         public int JobsCompleted => _jobsCompleted;
         public string CurrentJob => _currentJob;
@@ -33,6 +34,7 @@ namespace GameCI.EditorTools.HotRunner
             _runnerId = runnerId;
             _intervalSeconds = intervalSeconds;
             _startTime = DateTime.UtcNow;
+            _lastJobActivityTime = EditorApplication.timeSinceStartup;
         }
 
         public void Start()
@@ -51,6 +53,7 @@ namespace GameCI.EditorTools.HotRunner
         public void OnJobStarted(string jobId)
         {
             _currentJob = jobId;
+            _lastJobActivityTime = EditorApplication.timeSinceStartup;
         }
 
         public void OnJobCompleted()
@@ -58,6 +61,13 @@ namespace GameCI.EditorTools.HotRunner
             _lastCompletedJob = _currentJob;
             _currentJob = null;
             _jobsCompleted++;
+            _lastJobActivityTime = EditorApplication.timeSinceStartup;
+        }
+
+        public bool HasExceededIdleTimeout(int idleTimeoutSeconds)
+        {
+            return idleTimeoutSeconds > 0 && _currentJob == null &&
+                   EditorApplication.timeSinceStartup - _lastJobActivityTime >= idleTimeoutSeconds;
         }
 
         private async void OnEditorUpdate()
@@ -69,6 +79,13 @@ namespace GameCI.EditorTools.HotRunner
             _lastCheckTime = now;
 
             var status = BuildStatus();
+            if (HotRunnerSettings.instance.MaxIdleTimeSeconds > 0 &&
+                HasExceededIdleTimeout(HotRunnerSettings.instance.MaxIdleTimeSeconds))
+            {
+                Stop();
+                EditorApplication.delayCall += HotRunnerServer.Stop;
+                return;
+            }
             try
             {
                 await _transport.SendStatusAsync(status);

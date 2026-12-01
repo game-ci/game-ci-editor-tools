@@ -23,6 +23,8 @@ namespace GameCI.EditorTools.HotRunner
         private static HealthReporter _healthReporter;
         private static CancellationTokenSource _cancellationTokenSource;
         private static bool _isRunning;
+        private static bool _isStarting;
+        private static bool _jobInProgress;
 
         public static bool IsRunning => _isRunning;
         public static HealthReporter Health => _healthReporter;
@@ -43,26 +45,26 @@ namespace GameCI.EditorTools.HotRunner
         /// </summary>
         public static async void Start()
         {
-            if (_isRunning)
+            if (_isRunning || _isStarting)
             {
                 Debug.LogWarning("[GameCI] Hot runner is already running.");
                 return;
             }
 
             var settings = HotRunnerSettings.instance;
+            _isStarting = true;
             _cancellationTokenSource = new CancellationTokenSource();
-
-            _transport = TransportFactory.Create(settings.Transport);
-            _healthReporter = new HealthReporter(
-                _transport, settings.RunnerId, settings.HealthCheckIntervalSeconds);
-
-            // Wire up event handlers
-            _transport.OnJobReceived += OnJobReceived;
-            _transport.OnStatusQueryReceived += OnStatusQuery;
-            _transport.OnShutdownReceived += OnShutdownRequested;
 
             try
             {
+                _transport = TransportFactory.Create(settings.Transport);
+                _healthReporter = new HealthReporter(
+                    _transport, settings.RunnerId, settings.HealthCheckIntervalSeconds);
+
+                _transport.OnJobReceived += OnJobReceived;
+                _transport.OnStatusQueryReceived += OnStatusQuery;
+                _transport.OnShutdownReceived += OnShutdownRequested;
+
                 // For file-based transport, use the watch directory as the host parameter
                 var host = string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase)
                     && !string.IsNullOrEmpty(settings.FileBasedWatchDirectory)
@@ -71,14 +73,17 @@ namespace GameCI.EditorTools.HotRunner
 
                 await _transport.StartListeningAsync(
                     host, settings.Port, _cancellationTokenSource.Token);
+                _isStarting = false;
                 _isRunning = true;
                 _healthReporter.Start();
+                await _transport.SendStatusAsync(_healthReporter.BuildStatus());
                 Debug.Log(
                     $"[GameCI] Hot runner started: {settings.Transport}://{settings.Host}:{settings.Port} " +
                     $"(ID: {settings.RunnerId})");
             }
             catch (Exception ex)
             {
+                _isStarting = false;
                 Debug.LogError($"[GameCI] Failed to start hot runner: {ex.Message}");
                 Cleanup();
             }
@@ -89,7 +94,12 @@ namespace GameCI.EditorTools.HotRunner
         /// </summary>
         public static void Stop()
         {
-            if (!_isRunning) return;
+            if (!_isRunning && !_isStarting) return;
+            if (_jobInProgress)
+            {
+                Debug.LogWarning("[GameCI] Cannot stop the hot runner while a job is executing.");
+                return;
+            }
             Debug.Log("[GameCI] Hot runner stopping...");
             Cleanup();
             Debug.Log("[GameCI] Hot runner stopped.");
@@ -98,6 +108,7 @@ namespace GameCI.EditorTools.HotRunner
         private static void Cleanup()
         {
             _isRunning = false;
+            _isStarting = false;
 
             if (_healthReporter != null)
             {
@@ -125,12 +136,34 @@ namespace GameCI.EditorTools.HotRunner
 
         private static async void OnJobReceived(HotRunnerJobRequest request)
         {
+            if (request == null || string.IsNullOrWhiteSpace(request.jobId))
+            {
+                Debug.LogWarning("[GameCI] Ignoring job without a job ID.");
+                return;
+            }
+            if (_jobInProgress)
+            {
+                Debug.LogWarning($"[GameCI] Rejecting job {request.jobId}: a job is already running.");
+                try
+                {
+                    await _transport.SendJobResultAsync(new HotRunnerJobResult
+                    {
+                        jobId = request.jobId,
+                        success = false,
+                        exitCode = 1,
+                        output = "Runner is busy; concurrent jobs are not supported."
+                    });
+                }
+                catch (Exception ex) { Debug.LogWarning($"[GameCI] Could not report rejected job: {ex.Message}"); }
+                return;
+            }
+            _jobInProgress = true;
             Debug.Log(
                 $"[GameCI] Job received: {request.jobId} " +
                 $"(build: {request.buildTarget ?? "N/A"}, method: {request.buildMethod ?? "N/A"}, " +
                 $"test: {request.testMode ?? "N/A"})");
 
-            _healthReporter.OnJobStarted(request.jobId);
+            _healthReporter?.OnJobStarted(request.jobId);
 
             HotRunnerJobResult result;
             try
@@ -179,8 +212,6 @@ namespace GameCI.EditorTools.HotRunner
                 };
             }
 
-            _healthReporter.OnJobCompleted();
-
             // Send result back to orchestrator
             try
             {
@@ -193,6 +224,9 @@ namespace GameCI.EditorTools.HotRunner
             {
                 Debug.LogError($"[GameCI] Failed to send job result for {request.jobId}: {ex.Message}");
             }
+
+            _healthReporter?.OnJobCompleted();
+            _jobInProgress = false;
 
             // Check if we should recycle after reaching max jobs
             var settings = HotRunnerSettings.instance;
@@ -209,25 +243,26 @@ namespace GameCI.EditorTools.HotRunner
             }
         }
 
-        private static async void OnStatusQuery(string requestId)
+        private static void OnStatusQuery(string requestId)
         {
             if (_healthReporter == null) return;
 
-            var status = _healthReporter.BuildStatus();
-            try
+            EditorApplication.delayCall += async () =>
             {
-                await _transport.SendStatusAsync(status);
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[GameCI] Failed to send status response: {ex.Message}");
-            }
+                if (_healthReporter == null || _transport == null) return;
+                var status = _healthReporter.BuildStatus();
+                try { await _transport.SendStatusAsync(status); }
+                catch (Exception ex) { Debug.LogWarning($"[GameCI] Failed to send status response: {ex.Message}"); }
+            };
         }
 
         private static void OnShutdownRequested()
         {
-            Debug.Log("[GameCI] Shutdown requested by orchestrator.");
-            Stop();
+            EditorApplication.delayCall += () =>
+            {
+                Debug.Log("[GameCI] Shutdown requested by orchestrator.");
+                Stop();
+            };
         }
     }
 }
