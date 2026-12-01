@@ -7,7 +7,51 @@ on:
     branches: [main]
 
 jobs:
+  source-validation:
+    name: Validate package metadata
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate package manifest and Unity metadata
+        run: |
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          import re
+
+          root = Path.cwd()
+          manifest = json.loads((root / "package.json").read_text())
+          if manifest.get("name") != "com.game-ci.editor-tools":
+              raise SystemExit("Unexpected Unity package name")
+
+          missing = []
+          for path in (root / "Editor").rglob("*"):
+              if path.name.endswith(".meta"):
+                  continue
+              if (path.is_file() or path.is_dir()) and not Path(str(path) + ".meta").is_file():
+                  missing.append(str(path.relative_to(root)))
+          if missing:
+              raise SystemExit("Missing Unity .meta files:\n" + "\n".join(missing))
+
+          guids = {}
+          for path in root.joinpath("Editor").rglob("*.meta"):
+              match = re.search(r"^guid: ([0-9a-f]{32})$", path.read_text(), re.MULTILINE)
+              if not match:
+                  raise SystemExit(f"Missing or invalid GUID in {path.relative_to(root)}")
+              guid = match.group(1)
+              if guid in guids:
+                  raise SystemExit(f"Duplicate GUID in {guids[guid]} and {path.relative_to(root)}")
+              guids[guid] = str(path.relative_to(root))
+
+          print(f"Validated {manifest['name']} and {len(guids)} Unity metadata GUIDs")
+          PY
+
   validate:
+    # Unity batch builds require a configured license. Set the repository
+    # variable UNITY_LICENSE_CONFIGURED=true when UNITY_LICENSE or UNITY_SERIAL
+    # is available as an Actions secret.
+    if: vars.UNITY_LICENSE_CONFIGURED == 'true'
     name: Validate Package - Unity ${{ matrix.unity-version }}
     runs-on: ubuntu-latest
     strategy:
