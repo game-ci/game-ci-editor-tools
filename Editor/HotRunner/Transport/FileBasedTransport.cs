@@ -37,11 +37,11 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         public Task StartListeningAsync(string host, int port, CancellationToken cancellationToken)
         {
-            // For file-based transport, "host" is the watch directory path
-            // "port" is ignored but we use it as a subfolder name for multi-runner support
+            // For file-based transport, a configured host is the exact watch directory.
+            // The default path includes the port so multiple runners can use separate folders.
             _watchDirectory = string.IsNullOrEmpty(host) || host == "0.0.0.0" || host == "localhost"
                 ? Path.Combine(Path.GetTempPath(), "gameci-hotrunner", port.ToString())
-                : Path.Combine(host, port.ToString());
+                : host;
 
             _statusDirectory = Path.Combine(_watchDirectory, "status");
 
@@ -171,7 +171,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
             {
                 var json = JsonUtility.ToJson(status, true);
                 var path = Path.Combine(_statusDirectory, "status.json");
-                File.WriteAllText(path, json);
+                WriteAtomically(path, json);
             }
             catch (Exception ex)
             {
@@ -184,12 +184,17 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public Task SendJobResultAsync(HotRunnerJobResult result)
         {
             if (!_isListening || _watchDirectory == null) return Task.CompletedTask;
+            if (result == null || !HotRunnerJobRequest.IsValidJobId(result.jobId))
+            {
+                Debug.LogError("[GameCI] Cannot write a file-based job result with an invalid job ID.");
+                return Task.CompletedTask;
+            }
 
             try
             {
                 var json = JsonUtility.ToJson(result, true);
                 var path = Path.Combine(_watchDirectory, $"result-{result.jobId}.json");
-                File.WriteAllText(path, json);
+                WriteAtomically(path, json);
             }
             catch (Exception ex)
             {
@@ -197,6 +202,35 @@ namespace GameCI.EditorTools.HotRunner.Transport
             }
 
             return Task.CompletedTask;
+        }
+
+        private static void WriteAtomically(string path, string contents)
+        {
+            var temporaryPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.WriteAllText(temporaryPath, contents);
+                if (!File.Exists(path))
+                {
+                    File.Move(temporaryPath, path);
+                    return;
+                }
+
+                try
+                {
+                    File.Replace(temporaryPath, path, null);
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    File.Delete(path);
+                    File.Move(temporaryPath, path);
+                }
+            }
+            finally
+            {
+                if (File.Exists(temporaryPath))
+                    File.Delete(temporaryPath);
+            }
         }
 
         public void Dispose()

@@ -66,10 +66,8 @@ namespace GameCI.EditorTools.HotRunner
                 _transport.OnShutdownReceived += OnShutdownRequested;
 
                 // For file-based transport, use the watch directory as the host parameter
-                var host = string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrEmpty(settings.FileBasedWatchDirectory)
-                    ? settings.FileBasedWatchDirectory
-                    : settings.Host;
+                var isFileBased = string.Equals(settings.Transport, "file-based", StringComparison.OrdinalIgnoreCase);
+                var host = isFileBased ? settings.FileBasedWatchDirectory : settings.Host;
 
                 await _transport.StartListeningAsync(
                     host, settings.Port, _cancellationTokenSource.Token);
@@ -136,9 +134,9 @@ namespace GameCI.EditorTools.HotRunner
 
         private static async void OnJobReceived(HotRunnerJobRequest request)
         {
-            if (request == null || string.IsNullOrWhiteSpace(request.jobId))
+            if (request == null || !HotRunnerJobRequest.IsValidJobId(request.jobId))
             {
-                Debug.LogWarning("[GameCI] Ignoring job without a job ID.");
+                Debug.LogWarning("[GameCI] Ignoring job with an invalid ID. IDs may contain only letters, numbers, hyphens, underscores, and periods.");
                 return;
             }
             if (_jobInProgress)

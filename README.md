@@ -31,7 +31,21 @@ The Hot Runner Worker is an experimental, editor-side preview for keeping a Unit
 
 Open `Window > Game CI > Hot Runner Settings`. The preview supports a file-based transport (recommended for first evaluation) and an unauthenticated HTTP API bound to `127.0.0.1` by default. HTTP is intentionally loopback-only unless you explicitly change the Host. Do not expose it to an untrusted network: requests can invoke project build methods.
 
-The file-based transport uses `<watch-directory>/<port>/job-<jobId>.json`, writes results as `result-<jobId>.json`, and writes status to `status/status.json`. The default watch path is in the system temporary directory. HTTP endpoints are `/health`, `/status`, `POST /job`, `GET /result/<jobId>`, and `POST /shutdown`.
+For HTTP, select HTTP in the settings window, start the server, and submit a build with curl:
+
+```bash
+curl http://127.0.0.1:9090/health
+
+curl -X POST http://127.0.0.1:9090/job \
+  -H "Content-Type: application/json" \
+  -d '{"jobId":"local-001","buildTarget":"StandaloneLinux64","buildPath":"Builds/StandaloneLinux64"}'
+
+curl http://127.0.0.1:9090/result/local-001
+```
+
+The job endpoint returns `202` after accepting the request. Poll `/result/<jobId>` until it returns `200`; a `404` response means the result is still pending. Job IDs may contain only letters, numbers, hyphens, underscores, and periods, with a maximum length of 128 characters.
+
+The file-based transport watches the configured directory directly. When no custom directory is set, the default is `%TEMP%/gameci-hotrunner/<port>` on Windows or the system temporary directory on macOS/Linux. It reads `job-<jobId>.json`, writes results as `result-<jobId>.json`, and writes status to `status/status.json`. When using a shared directory, write the complete job to a temporary file and rename it to `job-<jobId>.json` only after the write finishes; this prevents the worker from seeing a partial request. Result and status files are published atomically. HTTP endpoints are `/health`, `/status`, `POST /job`, `GET /result/<jobId>`, and `POST /shutdown`.
 
 Build jobs may specify a Unity `buildTarget` or a parameterless static void `buildMethod`. Test jobs currently fail explicitly; asynchronous Test Framework result collection is not implemented. Runner discovery, authentication, workspace synchronization, artifact transfer, and CLI/Orchestrator dispatch are also not included in this preview.
 
@@ -39,8 +53,7 @@ Build jobs may specify a Unity `buildTarget` or a parameterless static void `bui
 
 - Unity 2021.3+
 - [unity-builder](https://github.com/game-ci/unity-builder) cloned as a sibling project (for CLI commands)
-- For WebSocket transport on Windows: may require `netsh http add urlacl` for non-admin binding
-- For SignalR transport: `Microsoft.AspNetCore.SignalR.Client` NuGet package
+- The hot runner preview itself does not require a sibling `unity-builder` checkout; that checkout is used by the existing workbench CLI features.
 
 ## Related
 

@@ -22,9 +22,9 @@ namespace GameCI.EditorTools.HotRunner
             var stopwatch = Stopwatch.StartNew();
             var output = new StringBuilder();
 
-            if (request == null || string.IsNullOrWhiteSpace(request.jobId))
+            if (request == null || !HotRunnerJobRequest.IsValidJobId(request.jobId))
             {
-                return new HotRunnerJobResult { success = false, exitCode = 1, output = "A jobId is required." };
+                return new HotRunnerJobResult { success = false, exitCode = 1, output = "A valid jobId is required. IDs may contain only letters, numbers, hyphens, underscores, and periods." };
             }
 
             try

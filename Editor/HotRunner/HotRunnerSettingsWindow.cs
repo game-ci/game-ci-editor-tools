@@ -309,7 +309,7 @@ namespace GameCI.EditorTools.HotRunner
                         System.IO.Path.GetTempPath(), "gameci-hotrunner", settings.Port.ToString());
                     EditorGUILayout.HelpBox(
                         $"Using default directory: {defaultPath}\n" +
-                        "Set a custom path for shared/network directory scenarios.",
+                        "Set a custom path for shared/network directory scenarios. This path is used directly.",
                         MessageType.Info);
                 }
 
