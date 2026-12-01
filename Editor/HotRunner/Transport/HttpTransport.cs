@@ -205,7 +205,11 @@ namespace GameCI.EditorTools.HotRunner.Transport
             _editorActions.Enqueue(() =>
             {
                 try { completion.TrySetResult(JsonUtility.FromJson<HotRunnerJobRequest>(body)); }
-                catch (Exception ex) { completion.TrySetException(ex); }
+                catch (Exception ex)
+                {
+                    Debug.LogWarning($"[GameCI] Rejected invalid HTTP job JSON: {ex.Message}");
+                    completion.TrySetResult(null);
+                }
             });
             return completion.Task;
         }
@@ -262,7 +266,6 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         public Task SendStatusAsync(HotRunnerStatus status)
         {
-            _lastStatus = status; // Cache for GET /status requests
             _lastStatusJson = JsonUtility.ToJson(status);
             return Task.CompletedTask;
         }

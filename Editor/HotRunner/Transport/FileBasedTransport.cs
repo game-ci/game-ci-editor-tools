@@ -14,11 +14,11 @@ namespace GameCI.EditorTools.HotRunner.Transport
     /// Always available, no optional dependencies.
     ///
     /// Protocol:
-    /// - Orchestrator writes job-{jobId}.json to the watch directory
+    /// - Client writes job-{jobId}.json to the watch directory
     /// - Worker picks it up, deletes the file, executes the job
     /// - Worker writes result-{jobId}.json
     /// - Worker writes status.json periodically
-    /// - Orchestrator writes shutdown.signal to request shutdown
+    /// - Client writes shutdown.signal to request shutdown
     /// </summary>
     public class FileBasedTransport : IHotRunnerTransport
     {
@@ -31,6 +31,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         private readonly ConcurrentQueue<Action> _editorActions = new ConcurrentQueue<Action>();
 
         public bool IsListening => _isListening;
+        public string WatchDirectory => _watchDirectory;
         public event Action<HotRunnerJobRequest> OnJobReceived;
         public event Action<string> OnStatusQueryReceived;
         public event Action OnShutdownReceived;
@@ -39,9 +40,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         {
             // For file-based transport, a configured host is the exact watch directory.
             // The default path includes the port so multiple runners can use separate folders.
-            _watchDirectory = string.IsNullOrEmpty(host) || host == "0.0.0.0" || host == "localhost"
-                ? Path.Combine(Path.GetTempPath(), "gameci-hotrunner", port.ToString())
-                : host;
+            _watchDirectory = ResolveWatchDirectory(host, port);
 
             _statusDirectory = Path.Combine(_watchDirectory, "status");
 
@@ -57,6 +56,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                 EnableRaisingEvents = false
             };
             _watcher.Created += OnFileCreated;
+            _watcher.Renamed += OnFileCreated;
             _watcher.EnableRaisingEvents = true;
 
             // Also watch for shutdown signal
@@ -64,11 +64,8 @@ namespace GameCI.EditorTools.HotRunner.Transport
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.CreationTime,
             };
-            _shutdownWatcher.Created += (s, e) =>
-            {
-                try { File.Delete(e.FullPath); } catch { }
-                _editorActions.Enqueue(() => OnShutdownReceived?.Invoke());
-            };
+            _shutdownWatcher.Created += OnShutdownSignal;
+            _shutdownWatcher.Renamed += OnShutdownSignal;
             _shutdownWatcher.EnableRaisingEvents = true;
 
             // Process any existing job files (in case they were written before we started)
@@ -81,6 +78,13 @@ namespace GameCI.EditorTools.HotRunner.Transport
             Debug.Log($"[GameCI] File-based transport watching: {_watchDirectory}");
 
             return Task.CompletedTask;
+        }
+
+        public static string ResolveWatchDirectory(string configuredDirectory, int port)
+        {
+            return string.IsNullOrEmpty(configuredDirectory) || configuredDirectory == "0.0.0.0" || configuredDirectory == "localhost"
+                ? Path.Combine(Path.GetTempPath(), "gameci-hotrunner", port.ToString())
+                : configuredDirectory;
         }
 
         private void OnFileCreated(object sender, FileSystemEventArgs e)
@@ -119,13 +123,21 @@ namespace GameCI.EditorTools.HotRunner.Transport
                 File.Delete(filePath); // Acknowledge receipt by deleting
 
                 var request = JsonUtility.FromJson<HotRunnerJobRequest>(json);
-                if (request != null && !string.IsNullOrEmpty(request.jobId))
+                if (request != null && HotRunnerJobRequest.IsValidJobId(request.jobId))
                     OnJobReceived?.Invoke(request);
+                else
+                    Debug.LogWarning($"[GameCI] Ignoring job file with an invalid job ID: {Path.GetFileName(filePath)}");
             }
             catch (Exception ex)
             {
                 Debug.LogError($"[GameCI] Failed to process job file {filePath}: {ex.Message}");
             }
+        }
+
+        private void OnShutdownSignal(object sender, FileSystemEventArgs e)
+        {
+            try { File.Delete(e.FullPath); } catch { }
+            _editorActions.Enqueue(() => OnShutdownReceived?.Invoke());
         }
 
         private void DrainEditorActions()

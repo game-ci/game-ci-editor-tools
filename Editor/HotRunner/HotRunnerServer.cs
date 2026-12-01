@@ -13,7 +13,7 @@ namespace GameCI.EditorTools.HotRunner
     /// reporting, and job execution into a single server that runs inside the Unity Editor.
     ///
     /// Uses [InitializeOnLoad] to auto-start after domain reload when configured.
-    /// The server listens for incoming job requests from a unity-builder orchestrator,
+    /// The server listens for incoming job requests from a compatible client,
     /// executes them on the main thread, and reports results back.
     /// </summary>
     [InitializeOnLoad]
@@ -75,9 +75,12 @@ namespace GameCI.EditorTools.HotRunner
                 _isRunning = true;
                 _healthReporter.Start();
                 await _transport.SendStatusAsync(_healthReporter.BuildStatus());
+                var endpoint = _transport is FileBasedTransport fileTransport
+                    ? fileTransport.WatchDirectory
+                    : $"http://{settings.Host}:{settings.Port}/";
                 Debug.Log(
-                    $"[GameCI] Hot runner started: {settings.Transport}://{settings.Host}:{settings.Port} " +
-                    $"(ID: {settings.RunnerId})");
+                    $"[GameCI] Hot runner started ({settings.Transport} at {endpoint}; " +
+                    $"ID: {settings.RunnerId}).");
             }
             catch (Exception ex)
             {
@@ -99,6 +102,7 @@ namespace GameCI.EditorTools.HotRunner
                 return;
             }
             Debug.Log("[GameCI] Hot runner stopping...");
+            HotRunnerSettings.instance.Enabled = false;
             Cleanup();
             Debug.Log("[GameCI] Hot runner stopped.");
         }
@@ -210,7 +214,7 @@ namespace GameCI.EditorTools.HotRunner
                 };
             }
 
-            // Send result back to orchestrator
+            // Send result back to the client
             try
             {
                 await _transport.SendJobResultAsync(result);
@@ -236,6 +240,7 @@ namespace GameCI.EditorTools.HotRunner
                     $"[GameCI] Max jobs ({settings.MaxJobsBeforeRecycle}) reached. " +
                     "Recycling hot runner.");
                 Stop();
+                settings.Enabled = true;
                 // Restart after a brief delay to allow cleanup
                 EditorApplication.delayCall += () => Start();
             }
@@ -258,7 +263,7 @@ namespace GameCI.EditorTools.HotRunner
         {
             EditorApplication.delayCall += () =>
             {
-                Debug.Log("[GameCI] Shutdown requested by orchestrator.");
+                Debug.Log("[GameCI] Shutdown requested by a client.");
                 Stop();
             };
         }

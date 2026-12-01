@@ -3,7 +3,7 @@ using System;
 namespace GameCI.EditorTools.HotRunner.Models
 {
     /// <summary>
-    /// Configuration for the hot runner worker. Maps to HotRunnerConfig in unity-builder protocol.
+    /// Configuration fields for the editor-side hot runner preview.
     /// </summary>
     [Serializable]
     public class HotRunnerConfig
@@ -18,8 +18,7 @@ namespace GameCI.EditorTools.HotRunner.Models
     }
 
     /// <summary>
-    /// Current status of a hot runner instance. Reported periodically via health checks.
-    /// Maps to HotRunnerStatus in unity-builder protocol.
+    /// Current status of an editor-side hot runner preview instance.
     /// </summary>
     [Serializable]
     public class HotRunnerStatus
@@ -38,8 +37,7 @@ namespace GameCI.EditorTools.HotRunner.Models
     }
 
     /// <summary>
-    /// A build or test job request from the orchestrator.
-    /// Maps to HotRunnerJobRequest in unity-builder protocol.
+    /// A build or test job request from a client using the preview protocol.
     /// </summary>
     [Serializable]
     public class HotRunnerJobRequest
@@ -78,8 +76,7 @@ namespace GameCI.EditorTools.HotRunner.Models
     }
 
     /// <summary>
-    /// Result of a completed job, sent back to the orchestrator.
-    /// Maps to HotRunnerJobResult in unity-builder protocol.
+    /// Result of a completed job, sent back to the client using the preview protocol.
     /// </summary>
     [Serializable]
     public class HotRunnerJobResult
