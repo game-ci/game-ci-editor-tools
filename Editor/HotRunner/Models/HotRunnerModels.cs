@@ -52,6 +52,29 @@ namespace GameCI.EditorTools.HotRunner.Models
         public int timeoutSeconds = 600;
         public string testMode; // null, "editmode", "playmode"
         public string testSuitePath;
+
+        /// <summary>
+        /// Job IDs are used in transport file names and HTTP result paths. Keep them
+        /// deliberately small and path-safe across Windows, macOS, and Linux.
+        /// </summary>
+        public static bool IsValidJobId(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > 128 || value == "." || value == "..")
+                return false;
+
+            foreach (var character in value)
+            {
+                if ((character >= 'a' && character <= 'z') ||
+                    (character >= 'A' && character <= 'Z') ||
+                    (character >= '0' && character <= '9') ||
+                    character == '-' || character == '_' || character == '.')
+                    continue;
+
+                return false;
+            }
+
+            return true;
+        }
     }
 
     /// <summary>

@@ -25,11 +25,11 @@ namespace GameCI.EditorTools.HotRunner.Transport
     /// </summary>
     public class HttpTransport : IHotRunnerTransport
     {
+        private const int MaxRequestBodyBytes = 1024 * 1024;
         private HttpListener _listener;
         private bool _isListening;
         private CancellationTokenSource _cts;
-        private readonly ConcurrentDictionary<string, HotRunnerJobResult> _results = new ConcurrentDictionary<string, HotRunnerJobResult>();
-        private HotRunnerStatus _lastStatus;
+        private readonly ConcurrentDictionary<string, string> _resultsJson = new ConcurrentDictionary<string, string>();
         private readonly ConcurrentDictionary<string, byte> _acceptedJobs = new ConcurrentDictionary<string, byte>();
         private readonly ConcurrentQueue<Action> _editorActions = new ConcurrentQueue<Action>();
         private string _lastStatusJson = "{\"state\":\"starting\"}";
@@ -77,7 +77,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                 }
                 catch (Exception ex)
                 {
-                    Debug.LogWarning($"[GameCI] HTTP accept error: {ex.Message}");
+                    _editorActions.Enqueue(() => Debug.LogWarning($"[GameCI] HTTP accept error: {ex.Message}"));
                 }
             }
         }
@@ -89,9 +89,10 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
             try
             {
-                var path = request.Url.AbsolutePath.TrimEnd('/').ToLowerInvariant();
+                var path = request.Url.AbsolutePath.TrimEnd('/');
+                var route = path.ToLowerInvariant();
 
-                switch (path)
+                switch (route)
                 {
                     case "/health":
                         // Simple health check
@@ -113,7 +114,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                     case "/job":
                         if (request.HttpMethod == "POST")
                         {
-                            if (request.ContentLength64 > 1024 * 1024)
+                            if (request.ContentLength64 > MaxRequestBodyBytes)
                             {
                                 WriteResponse(response, 413, "{\"error\":\"Request body too large\"}");
                                 break;
@@ -121,7 +122,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
                             var body = ReadBody(request);
                             var jobRequest = await ParseJobOnEditorThreadAsync(body);
 
-                            if (jobRequest == null || string.IsNullOrEmpty(jobRequest.jobId))
+                            if (jobRequest == null || !HotRunnerJobRequest.IsValidJobId(jobRequest.jobId))
                             {
                                 WriteResponse(response, 400, "{\"error\":\"Invalid job request\"}");
                             }
@@ -157,12 +158,16 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
                     default:
                         // Check for /result/{jobId}
-                        if (path.StartsWith("/result/") && request.HttpMethod == "GET")
+                        if (path.StartsWith("/result/", StringComparison.OrdinalIgnoreCase) && request.HttpMethod == "GET")
                         {
                             var jobId = path.Substring("/result/".Length);
-                            if (_results.TryGetValue(jobId, out var result))
+                            if (!HotRunnerJobRequest.IsValidJobId(jobId))
                             {
-                                WriteResponse(response, 200, JsonUtility.ToJson(result));
+                                WriteResponse(response, 400, "{\"error\":\"Invalid job ID\"}");
+                            }
+                            else if (_resultsJson.TryGetValue(jobId, out var resultJson))
+                            {
+                                WriteResponse(response, 200, resultJson);
                             }
                             else
                             {
@@ -176,6 +181,12 @@ namespace GameCI.EditorTools.HotRunner.Transport
                         }
                         break;
                 }
+            }
+            catch (InvalidDataException ex)
+            {
+                try { WriteResponse(response, 413, "{\"error\":\"Request body too large\"}"); }
+                catch { }
+                _editorActions.Enqueue(() => Debug.LogWarning($"[GameCI] Rejected HTTP request: {ex.Message}"));
             }
             catch (Exception ex)
             {
@@ -210,9 +221,19 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         private string ReadBody(HttpListenerRequest request)
         {
-            using (var reader = new StreamReader(request.InputStream, request.ContentEncoding))
+            using (var body = new MemoryStream())
             {
-                return reader.ReadToEnd();
+                var buffer = new byte[8192];
+                var totalBytes = 0;
+                int read;
+                while ((read = request.InputStream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    totalBytes += read;
+                    if (totalBytes > MaxRequestBodyBytes)
+                        throw new InvalidDataException("Request body too large");
+                    body.Write(buffer, 0, read);
+                }
+                return request.ContentEncoding.GetString(body.ToArray());
             }
         }
 
@@ -248,9 +269,9 @@ namespace GameCI.EditorTools.HotRunner.Transport
 
         public Task SendJobResultAsync(HotRunnerJobResult result)
         {
-            if (result != null && !string.IsNullOrEmpty(result.jobId))
+            if (result != null && HotRunnerJobRequest.IsValidJobId(result.jobId))
             {
-                _results[result.jobId] = result;
+                _resultsJson[result.jobId] = JsonUtility.ToJson(result);
             }
             return Task.CompletedTask;
         }
@@ -258,7 +279,7 @@ namespace GameCI.EditorTools.HotRunner.Transport
         public void Dispose()
         {
             StopListening();
-            _results.Clear();
+            _resultsJson.Clear();
             _acceptedJobs.Clear();
             while (_editorActions.TryDequeue(out _)) { }
         }
